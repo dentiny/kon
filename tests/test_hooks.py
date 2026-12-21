@@ -63,9 +63,14 @@ class TestNoGitWrite:
         "command",
         [
             "git -C . commit -m test",
+            "git -C /Users/example/repo commit -m test",
+            "git --no-pager -C /Users/example/repo push origin main",
             "git --git-dir=.git push origin main",
             "git -c user.name=x commit -m test",
             "env FOO=1 git -C repo commit -m test",
+            "git -C /Users/example/repo add a.rs && \\\ngit -C /Users/example/repo commit -m test",
+            "git -C /Users/example/repo add a.rs\ngit -C /Users/example/repo push origin feat",
+            'bash -c "git -C /Users/example/repo commit -m test"',
         ],
     )
     def test_blocks_git_write_variants(self, command: str) -> None:
@@ -84,6 +89,8 @@ class TestNoGitWrite:
     def test_allows_diff(self) -> None:
         assert not is_git_write_blocked("git -C repo diff")
         assert not is_git_write_blocked("git --git-dir=.git log -1")
+        assert not is_git_write_blocked("git -C /Users/example/repo diff && echo commit")
+        assert not is_git_write_blocked("git log --grep=commit")
 
     @pytest.mark.parametrize(
         "command",

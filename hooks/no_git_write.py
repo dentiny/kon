@@ -32,13 +32,22 @@ _GIT_GLOBAL_OPTS_WITH_ARG = frozenset(
     }
 )
 
-_SHELL_SEGMENT_SPLIT = ["&&", "||", ";", "|"]
+_SHELL_SEGMENT_SPLIT = ["&&", "||", ";", "|", "\n", "\r"]
+
+_LINE_CONTINUATION = re.compile(r"\\\r?\n")
+
+_OPT_ARG = r"""(?:"[^"]*"|'[^']*'|\S+)"""
 
 # Fallback when token parsing misses nested invocations (bash -c, $(which git), etc.).
 _GIT_WRITE_FALLBACK = re.compile(
-    r"""
+    rf"""
     \bgit\b
-    (?:\s+(?:-[^\s]|--[^\s=]+(?:=\S+)?|\S))*
+    (?:\s+(?:
+        -[Cc](?:\s+{_OPT_ARG}|\S+)
+        |--(?:git-dir|work-tree|namespace|exec-path|html-path|man-path|info-path)(?:={_OPT_ARG}|\s+{_OPT_ARG})
+        |--[^\s=]+(?:={_OPT_ARG})?
+        |-[^\s]+
+    ))*
     \s+(?:commit|push)\b
     """,
     re.IGNORECASE | re.VERBOSE,
@@ -66,17 +75,20 @@ def _is_git_executable(token: str) -> bool:
 def _skip_git_global_options(tokens: list[str], index: int) -> int:
     while index < len(tokens):
         token = tokens[index]
+        if token == "--":
+            break
         if token.startswith("--"):
             name = token.split("=", 1)[0]
             if name in _GIT_GLOBAL_OPTS_WITH_ARG:
                 index += 1 if "=" in token else 2
-                continue
-            break
+            else:
+                index += 1
+            continue
         if token.startswith("-") and len(token) > 1:
             if token in ("-C", "-c"):
                 index += 2
                 continue
-            if token.startswith("-c") and len(token) > 2:
+            if (token.startswith("-C") or token.startswith("-c")) and len(token) > 2:
                 index += 1
                 continue
             index += 1
@@ -101,9 +113,10 @@ def _segment_has_git_write(tokens: list[str]) -> bool:
 
 def is_git_write_blocked(command: str) -> bool:
     """Return True if *command* runs ``git commit`` or ``git push`` anywhere."""
-    if _GIT_WRITE_FALLBACK.search(command) or _GIT_SUBSTITUTION_WRITE.search(command):
+    normalized = _LINE_CONTINUATION.sub("", command)
+    if _GIT_WRITE_FALLBACK.search(normalized) or _GIT_SUBSTITUTION_WRITE.search(normalized):
         return True
-    for segment in _split_shell_segments(command):
+    for segment in _split_shell_segments(normalized):
         try:
             tokens = shlex.split(segment)
         except ValueError:
